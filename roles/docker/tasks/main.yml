@@ -1,0 +1,111 @@
+---
+# --- Docker CE installation (official repo) ---
+
+- name: Remove old/conflicting Docker packages
+  ansible.builtin.apt:
+    name:
+      - docker
+      - docker-engine
+      - docker.io
+      - containerd
+      - runc
+      - docker-doc
+      - docker-compose
+      - podman-docker
+    state: absent
+    purge: true
+  ignore_errors: true
+
+- name: Create /etc/apt/keyrings directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Download Docker GPG key
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Add Docker apt repository
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ ansible_architecture | replace('x86_64','amd64') | replace('aarch64','arm64') }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      https://download.docker.com/linux/ubuntu
+      {{ ansible_distribution_release }} stable
+    filename: docker
+    state: present
+
+- name: Install Docker CE packages
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+  notify: Restart Docker
+
+- name: Enable and start Docker service
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Add managed users to docker group
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: >-
+    {{
+      ([ansible_user | default('')] + ([deploy_user] if (create_deploy_user | default(false)) else []))
+      | reject('equalto', '')
+      | reject('equalto', 'root')
+      | unique
+      | list
+    }}
+
+- name: Ensure /etc/docker exists
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Configure Docker daemon (log rotation + live-restore)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "50m",
+          "max-file": "3"
+        },
+        "live-restore": true,
+        "default-ulimits": {
+          "nofile": {
+            "Name": "nofile",
+            "Hard": 64000,
+            "Soft": 64000
+          }
+        }
+      }
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Apply pending Docker handler changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify Docker is working
+  ansible.builtin.command: docker info
+  register: docker_info
+  changed_when: false
+
+- name: Print Docker version
+  ansible.builtin.debug:
+    msg: "Docker installed — {{ docker_info.stdout_lines | select('match', '.*Server Version.*') | list }}"

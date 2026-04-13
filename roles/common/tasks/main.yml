@@ -1,0 +1,88 @@
+---
+# --- 1. System update ---
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Upgrade all packages to latest
+  ansible.builtin.apt:
+    upgrade: dist
+    autoremove: true
+    autoclean: true
+
+- name: Install essential base packages
+  ansible.builtin.apt:
+    name:
+      - curl
+      - wget
+      - git
+      - vim
+      - htop
+      - unzip
+      - ca-certificates
+      - gnupg
+      - lsb-release
+      - pciutils
+      - software-properties-common
+      - apt-transport-https
+      - python3-pip
+    state: present
+
+# --- 2. Deploy user ---
+- name: Create deploy user
+  ansible.builtin.user:
+    name: "{{ deploy_user }}"
+    shell: "{{ deploy_user_shell }}"
+    groups: sudo
+    append: true
+    create_home: true
+    state: present
+  when: create_deploy_user
+
+- name: Allow deploy user passwordless sudo
+  ansible.builtin.lineinfile:
+    path: /etc/sudoers.d/{{ deploy_user }}
+    line: "{{ deploy_user }} ALL=(ALL) NOPASSWD:ALL"
+    create: true
+    validate: "visudo -cf %s"
+    mode: "0440"
+  when: create_deploy_user
+
+- name: Copy authorized_keys to deploy user
+  ansible.posix.authorized_key:
+    user: "{{ deploy_user }}"
+    state: present
+    key: "{{ lookup('file', ansible_ssh_private_key_file | regex_replace('\\.pem$', '.pub'), errors='ignore') | default('') }}"
+  when:
+    - create_deploy_user
+    - lookup('file', ansible_ssh_private_key_file | regex_replace('\\.pem$', '.pub'), errors='ignore') != ''
+  ignore_errors: true  # non-fatal if pub key not found alongside .pem
+
+# --- 3. Automatic security updates ---
+- name: Install unattended-upgrades
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+  when: unattended_upgrades_enabled
+
+- name: Enable automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+    mode: "0644"
+  when: unattended_upgrades_enabled
+
+# --- 4. Check if reboot required ---
+- name: Check if reboot is required
+  ansible.builtin.stat:
+    path: /var/run/reboot-required
+  register: reboot_required
+
+- name: Print reboot notice
+  ansible.builtin.debug:
+    msg: "⚠️  Reboot required on {{ inventory_hostname }} - run with --tags reboot or reboot manually."
+  when: reboot_required.stat.exists

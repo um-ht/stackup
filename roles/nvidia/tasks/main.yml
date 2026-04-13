@@ -1,0 +1,102 @@
+---
+# --- NVIDIA Container Toolkit (only runs when GPU is detected) ---
+
+- name: Install GPU detection utilities
+  ansible.builtin.apt:
+    name: pciutils
+    state: present
+    update_cache: true
+
+- name: Check for NVIDIA GPU
+  ansible.builtin.command: lspci -nn
+  register: lspci_output
+  changed_when: false
+  failed_when: false
+
+- name: Set gpu_detected fact
+  ansible.builtin.set_fact:
+    gpu_detected: "{{ lspci_output.rc == 0 and ('nvidia' in (lspci_output.stdout | lower)) }}"
+
+- name: Print GPU detection result
+  ansible.builtin.debug:
+    msg: "{{ 'GPU detected: ' + lspci_output.stdout if gpu_detected else 'No NVIDIA GPU found - skipping nvidia-container-toolkit.' }}"
+
+# Everything below is skipped when no GPU is present
+- name: Install NVIDIA kernel drivers
+  ansible.builtin.apt:
+    name:
+      - nvidia-driver-535
+      - nvidia-utils-535
+    state: present
+    update_cache: true
+  when: gpu_detected
+  notify: Note NVIDIA reboot requirement
+
+- name: Create /etc/apt/keyrings directory for NVIDIA packages
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+  when: gpu_detected
+
+- name: Add NVIDIA Container Toolkit GPG key
+  ansible.builtin.get_url:
+    url: https://nvidia.github.io/libnvidia-container/gpgkey
+    dest: /etc/apt/keyrings/nvidia-container-toolkit.asc
+    mode: "0644"
+  when: gpu_detected
+
+- name: Add NVIDIA Container Toolkit repository
+  ansible.builtin.get_url:
+    url: https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list
+    dest: /tmp/nvidia-container-toolkit.list
+    mode: "0644"
+  when: gpu_detected
+
+- name: Patch repo list to use signed-by keyring
+  ansible.builtin.replace:
+    path: /tmp/nvidia-container-toolkit.list
+    regexp: "^deb "
+    replace: "deb [signed-by=/etc/apt/keyrings/nvidia-container-toolkit.asc] "
+  when: gpu_detected
+
+- name: Copy patched repo list to apt sources
+  ansible.builtin.copy:
+    remote_src: true
+    src: /tmp/nvidia-container-toolkit.list
+    dest: /etc/apt/sources.list.d/nvidia-container-toolkit.list
+    mode: "0644"
+  when: gpu_detected
+
+- name: Install nvidia-container-toolkit
+  ansible.builtin.apt:
+    name: nvidia-container-toolkit
+    state: present
+    update_cache: true
+  when: gpu_detected
+
+- name: Verify Docker is available before configuring NVIDIA runtime
+  ansible.builtin.command: docker info
+  changed_when: false
+  when: gpu_detected
+
+- name: Configure Docker runtime to use NVIDIA
+  ansible.builtin.command: nvidia-ctk runtime configure --runtime=docker
+  changed_when: true
+  when: gpu_detected
+  notify: Restart Docker after NVIDIA
+
+- name: Apply pending NVIDIA handler changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify NVIDIA runtime in Docker
+  ansible.builtin.command: docker run --rm --gpus all nvidia/cuda:12.3.1-base-ubuntu22.04 nvidia-smi
+  register: nvidia_docker_test
+  changed_when: false
+  failed_when: false   # non-fatal — driver reboot may be needed first
+  when: gpu_detected
+
+- name: Print NVIDIA Docker test result
+  ansible.builtin.debug:
+    msg: "{{ nvidia_docker_test.stdout_lines if gpu_detected else [] }}"
+  when: gpu_detected

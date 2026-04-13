@@ -1,0 +1,23 @@
+---
+# --- Global variables ---
+
+# Deploy user (set create_deploy_user: false to skip)
+create_deploy_user: true
+deploy_user: deploy
+deploy_user_shell: /bin/bash
+ 
+# Firewall - ports to open (proto tcp unless specified)
+firewall_allowed_tcp_ports:
+  - 22      # SSH - keep this or you'll lock yourself out
+  - 80      # HTTP
+  - 443     # HTTPS
+  - 8080    # App / proxy
+ 
+# SSH hardening
+ssh_permit_root_login: "no"
+ssh_password_authentication: "no"
+ssh_max_auth_tries: 3
+ 
+# Automatic security updates
+unattended_upgrades_enabled: true
+ 

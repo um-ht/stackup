@@ -1,0 +1,10 @@
+---
+- name: Restart Docker after NVIDIA
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted
+    daemon_reload: true
+
+- name: Note NVIDIA reboot requirement
+  ansible.builtin.debug:
+    msg: "NVIDIA driver packages changed. Reboot the host before relying on GPU workloads."

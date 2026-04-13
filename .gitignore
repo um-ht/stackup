@@ -1,0 +1,12 @@
+.venv/
+.ansible/
+
+# Downloaded Ansible collections; keep requirements.yml tracked
+collections/ansible_collections/
+
+# Ansible runtime artifacts
+*.retry
+
+# Python cache files
+__pycache__/
+*.pyc

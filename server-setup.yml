@@ -1,0 +1,52 @@
+---
+# ═══════════════════════════════════════════════════════════════════════════════
+#  server-setup.yml — Ubuntu 24.04 server bootstrap
+#
+#  Usage:
+#    ansible-playbook -i inventory.ini server-setup.yml
+#    ansible-playbook -i inventory.ini server-setup.yml --tags docker
+#    ansible-playbook -i inventory.ini server-setup.yml --skip-tags nvidia
+# ═══════════════════════════════════════════════════════════════════════════════
+
+- name: Bootstrap Ubuntu 24.04 server
+  hosts: servers
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Verify target OS
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_major_version | int >= 22
+        fail_msg: "This playbook targets Ubuntu 22.04+. Found: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+        success_msg: "OS check passed: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+
+  roles:
+    - role: common      # system update, essential packages, deploy user
+      tags: [common, update]
+
+    - role: docker      # Docker CE + Compose plugin
+      tags: [docker]
+
+    - role: nvidia      # nvidia-container-toolkit (self-skips if no GPU)
+      tags: [nvidia, gpu]
+
+    - role: security    # UFW firewall, SSH hardening, fail2ban, sysctl
+      tags: [security, firewall, hardening]
+
+  post_tasks:
+    - name: Print summary
+      ansible.builtin.debug:
+        msg:
+          - "═══════════════════════════════════════"
+          - " Setup complete on {{ inventory_hostname }}"
+          - "═══════════════════════════════════════"
+          - " ✓ System updated"
+          - " ✓ Docker CE installed"
+          - " {{ '✓ NVIDIA Container Toolkit installed' if (hostvars[inventory_hostname].gpu_detected | default(false)) else '– No GPU detected (nvidia step skipped)' }}"
+          - " ✓ UFW firewall enabled  →  ports {{ firewall_allowed_tcp_ports | join(', ') }}"
+          - " ✓ SSH hardened (root login disabled)"
+          - " ✓ fail2ban protecting SSH"
+          - " ✓ sysctl kernel hardening applied"
+          - "═══════════════════════════════════════"
